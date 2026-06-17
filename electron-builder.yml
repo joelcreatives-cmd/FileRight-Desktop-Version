@@ -1,0 +1,51 @@
+appId: com.fileright.desktop
+productName: FileRight
+copyright: © FileRight
+
+directories:
+  output: dist
+  buildResources: build-resources
+
+# The Next standalone server and the better-sqlite3 .node binary read real files
+# from disk; packaging unarchived avoids asar path/native-unpack headaches.
+asar: false
+
+# The runtime native module already lives (Electron-ABI) inside
+# .next/standalone/node_modules — don't let electron-builder rebuild root deps.
+npmRebuild: false
+
+# Just the Electron entry code. The Next standalone bundle is shipped via
+# extraResources (below) — NOT here — because electron-builder strips
+# node_modules out of `files` globs, which would break the bundle's
+# self-contained node_modules.
+files:
+  - electron/**
+  - package.json
+
+extraResources:
+  # First-run seed database, copied into userData by the main process.
+  - from: build-resources/template.db
+    to: template.db
+  # The self-contained Next standalone server (incl. its own node_modules),
+  # copied verbatim to resources/standalone. The main process forks it from there.
+  - from: .next/standalone
+    to: standalone
+  # Bundled English OCR model — Tesseract reads it from here (FILERIGHT_TESSDATA_DIR)
+  # so receipt scanning works fully offline.
+  - from: build-resources/tesseract
+    to: tesseract
+
+win:
+  target:
+    - nsis
+  # Drop a 256×256 build-resources/icon.ico to brand the app; electron-builder
+  # auto-detects it. Omitted here so a missing file never fails the build.
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: FileRight
+  artifactName: ${productName}-Setup-${version}.${ext}

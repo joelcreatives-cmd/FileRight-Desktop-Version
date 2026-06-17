@@ -1,0 +1,345 @@
+// BIR Tax Compliance App — single-user, local SQLite.
+// One TaxpayerProfile row. All other tables hang off it implicitly.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../app/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+// Single profile row. Pre-seeded from the COR.
+model TaxpayerProfile {
+  id                    String   @id @default(cuid())
+  tin                   String   @unique
+  branchCode            String   @default("00000")
+  fullName              String
+  tradeName             String
+  rdoCode               String
+  rdoName               String
+  registeredAddress     String
+  taxpayerType          String   // PROFESSIONAL_IN_GENERAL
+  psicCode              String
+  lineOfBusiness        String
+  registrationDate      DateTime
+  // Regime: EIGHT_PERCENT or GRADUATED. Per user, declared 8% on 1901 — COR shows "No" but that's a BIR encoding error.
+  regime                String   @default("EIGHT_PERCENT")
+  // Whether the printed COR has been corrected via 1905. Surfaces a banner until true.
+  corCorrected          Boolean  @default(false)
+  vatRegistered         Boolean  @default(false)
+  // Partner in a General Professional Partnership — disqualified from 8% per RR 8-2018.
+  isGppPartner          Boolean  @default(false)
+  // Subject to Other Percentage Tax other than NIRC §116 (e.g., amusement,
+  // franchise, stock transaction tax) — disqualified from 8% per RR 8-2018.
+  subjectToOptNon116    Boolean  @default(false)
+  // Mixed-income flag: user also has compensation income from an employer.
+  // When true, the ₱250,000 deduction does NOT apply on 8% election (RR 8-2018).
+  mixedIncomeEarner     Boolean  @default(false)
+  // The taxable year for which the 8% election has been locked-in via Q1 1701Q
+  // filing (RMO 23-2018 irrevocability rule). Null = no Q1 has been filed yet.
+  regimeLockedYear      Int?
+  // UI display mode:
+  //   "FULL"        — show every feature regardless of tax type (default).
+  //   "STREAMLINED" — auto-hide features that don't apply to this taxpayer based
+  //                   on regime + flags. E.g. an 8% pure self-employed user hides
+  //                   the regime-comparison wizard + the "you can change regime"
+  //                   advisor banner. Derived live from the profile, not stored
+  //                   per-feature, so it adapts when flags change.
+  displayMode           String   @default("FULL")
+  // ATP serial range for the printed bound book.
+  invoiceSerialStart    Int      @default(1)
+  invoiceSerialEnd      Int      @default(500)
+  signatureImagePath    String?  // path inside data/ for embedding into PDFs
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+}
+
+model Client {
+  id          String    @id @default(cuid())
+  name        String
+  country     String    // "USA", "UK", "PH"
+  address     String?
+  tin         String?
+  email       String?
+  defaultCurrency String @default("USD") // ISO 4217
+  notes       String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  projects    Project[]
+  payments    Payment[]
+  invoices    ServiceInvoice[]
+
+  @@index([name])
+}
+
+model Project {
+  id          String    @id @default(cuid())
+  clientId    String
+  client      Client    @relation(fields: [clientId], references: [id])
+  name        String
+  scope       String?
+  rate        Float?
+  currency    String    @default("USD")
+  status      String    @default("active") // active, completed, archived
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  payments    Payment[]
+
+  @@index([clientId])
+}
+
+model Payment {
+  id              String    @id @default(cuid())
+  // Cash basis: the date funds were credited to your PHP account (or Wise/Payoneer balance).
+  receivedAt      DateTime
+  clientId        String
+  client          Client    @relation(fields: [clientId], references: [id])
+  projectId       String?
+  project         Project?  @relation(fields: [projectId], references: [id])
+  // Foreign currency amount as billed.
+  grossForeign    Float
+  currency        String    // USD, GBP, PHP
+  // BSP reference rate used for conversion (1 unit foreign = X PHP).
+  fxRate          Float
+  fxRateSource    String    @default("BSP") // BSP, WISE, PAYONEER, MANUAL
+  fxRateDate      DateTime
+  // Computed PHP gross at fxRate. Stored to avoid recompute drift.
+  grossPHP        Float
+  // Bank/processor fees recorded for bookkeeping but NOT deductible under 8%.
+  bankFeesPHP     Float     @default(0)
+  // Linked to the Service Invoice issued for this payment.
+  invoiceSerial   String?
+  invoice         ServiceInvoice? @relation(fields: [invoiceSerial], references: [serial])
+  // Source statement file if imported.
+  importBatchId   String?
+  importBatch     ImportBatch? @relation(fields: [importBatchId], references: [id])
+  notes           String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([receivedAt])
+  @@index([clientId])
+}
+
+// The pre-printed bound Service Invoice book (Non-VAT). Serial format is 4-digit zero-padded.
+model ServiceInvoice {
+  id            String    @id @default(cuid())
+  serial        String    @unique // "0001" .. "0500"
+  bookletNo     Int       // 1..10 — derived from serial / 50
+  issuedAt      DateTime?
+  clientId      String?
+  client        Client?   @relation(fields: [clientId], references: [id])
+  description   String?
+  amountPHP     Float?
+  // issued | unused | void | cancelled
+  status        String    @default("unused")
+  voidReason    String?
+  notes         String?
+  payments      Payment[]
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([status])
+  @@index([issuedAt])
+}
+
+model Expense {
+  id            String    @id @default(cuid())
+  occurredAt    DateTime
+  payee         String
+  payeeAddress  String?
+  payeeTin      String?
+  // BIR-aligned categories: OTHER_SERVICES, TRANSPORTATION, UTILITY, COMMUNICATION,
+  // OFFICE_SUPPLIES, TAXES_LICENSES, PROFESSIONAL_FEES, DEPRECIATION, OTHER
+  category      String
+  description   String?
+  amountPHP     Float
+  orInvoiceNo   String?
+  attachmentPath String?
+  // For graduated-regime users; under 8% this is informational only.
+  deductibleFlag Boolean  @default(true)
+  importBatchId String?
+  importBatch   ImportBatch? @relation(fields: [importBatchId], references: [id])
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([occurredAt])
+  @@index([category])
+}
+
+// Filings: 1701Q (quarterly), 1701A (annual), 1905 (corrections), 2551Q (PT — should not exist for 8% filers).
+model Filing {
+  id              String    @id @default(cuid())
+  form            String    // "1701Q", "1701A", "1905", "2551Q"
+  taxableYear     Int
+  quarter         Int?      // 1..4 for 1701Q
+  periodStart     DateTime
+  periodEnd       DateTime
+  dueDate         DateTime
+  filedAt         DateTime?
+  taxDuePHP       Float     @default(0)
+  paymentRef      String?
+  paymentChannel  String?   // GCASH, MAYA, LANDBANK, UNIONBANK, OVER_THE_COUNTER
+  trrcEmailPath   String?   // Tax Return Receipt Confirmation email file
+  formCopyPath    String?   // Saved copy of the filed form
+  status          String    @default("pending") // pending, filed, overdue, amended
+  surchargePHP    Float     @default(0)
+  interestPHP     Float     @default(0)
+  compromisePHP   Float     @default(0)
+  notes           String?
+  deadlines       Deadline[]
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@unique([form, taxableYear, quarter])
+}
+
+// Auto-generated from profile + filings. Reminders fire at T-30/14/3/0.
+model Deadline {
+  id              String    @id @default(cuid())
+  kind            String    // "FILING_1701Q", "FILING_1701A", "SSS", "PHILHEALTH", "PAGIBIG", "BOA_RENEWAL", "ATP_RENEWAL"
+  label           String
+  dueDate         DateTime
+  filingId        String?
+  filing          Filing?   @relation(fields: [filingId], references: [id])
+  status          String    @default("upcoming") // upcoming, due_soon, overdue, completed
+  remindedAt      DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@index([dueDate])
+  @@index([status])
+}
+
+// The vault: COR, ATP, 1905s, BoA stamping, filings receipts, etc.
+model VaultDocument {
+  id              String    @id @default(cuid())
+  type            String    // COR, COR_CORRECTED, ATP, BIR_1901, BIR_1905, BOA_STAMP, FILING_RECEIPT, PAYMENT_REF, W8BEN, CONTRACT, BANK_STATEMENT, FS, OTHER
+  filename        String
+  filePath        String
+  sha256          String?
+  issuedAt        DateTime?
+  expiresAt       DateTime?
+  notes           String?
+  createdAt       DateTime  @default(now())
+
+  @@index([type])
+}
+
+// Statement imports (Wise, Payoneer, etc.) — original file kept for audit trail.
+model ImportBatch {
+  id              String    @id @default(cuid())
+  source          String    // WISE, PAYONEER, PAYPAL, BDO, BPI, GCASH, MAYA, GENERIC_CSV
+  importedAt      DateTime  @default(now())
+  filename        String
+  filePath        String
+  sha256          String    @unique // fingerprint of parsed rows — enforces no duplicate imports
+  rowCount        Int       @default(0)
+  matchedCount    Int       @default(0)
+  payments        Payment[]
+  expenses        Expense[]
+}
+
+// Government contributions (separate from BIR).
+model Contribution {
+  id              String    @id @default(cuid())
+  program         String    // SSS, PHILHEALTH, PAGIBIG
+  periodYear      Int
+  periodMonth     Int       // 1..12; for quarterly, store first month of quarter
+  msc             Float?    // Monthly Salary Credit (SSS)
+  amountPHP       Float
+  paidAt          DateTime?
+  paymentRef      String?
+  prn             String?   // Payment Reference Number
+  receiptPath     String?
+  status          String    @default("upcoming") // upcoming, paid, overdue
+  createdAt       DateTime  @default(now())
+
+  @@unique([program, periodYear, periodMonth])
+}
+
+// Cached BSP reference rates so we are not re-fetching for the same date repeatedly.
+model FxRate {
+  id              String    @id @default(cuid())
+  date            DateTime
+  currency        String    // USD, GBP, EUR, etc.
+  rate            Float     // 1 unit of currency = X PHP
+  source          String    @default("BSP")
+  fetchedAt       DateTime  @default(now())
+
+  @@unique([date, currency, source])
+}
+
+// BIR deadline overrides — set when BIR issues an extension via RMC.
+// Overrides the auto-computed effectiveDate for a specific filing period.
+model DeadlineOverride {
+  id           Int      @id @default(autoincrement())
+  form         String   // "1701Q" | "1701A"
+  taxableYear  Int
+  quarter      Int      // 0 for annual (1701A), 1–3 for quarterly (1701Q)
+  overrideDate DateTime
+  reason       String   // e.g. "RMC 12-2026"
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([form, taxableYear, quarter])
+}
+
+// Creditable Withholding Tax certificates (BIR Form 2307). Each 2307 represents
+// tax that a client/payor already remitted to BIR on the taxpayer's behalf and
+// which the taxpayer credits against 1701Q/1701A income tax due.
+//
+// ATC (Alphanumeric Tax Code) examples for individuals:
+//   WI010 — professional fees (5%)
+//   WI011 — professional fees (10%)
+//   WI100 — income payments to certain contractors/suppliers
+//   WC010 / WC100 — equivalents for corporations
+//
+// The certificate covers a payment period (typically a calendar quarter), and
+// the taxpayer applies the withheld amount against that quarter's tax due via
+// the 1701Q (with SAWT attachment), then reconciles annually on the 1701A.
+model WithholdingCertificate {
+  id              String    @id @default(cuid())
+  // Payor (the client/withholding agent who remitted the tax to BIR)
+  payorName       String
+  payorTin        String
+  payorAddress    String?
+  // Period the 2307 covers — usually quarterly
+  periodFrom      DateTime
+  periodTo        DateTime
+  // Alphanumeric Tax Code
+  atc             String    // WI010, WI011, WC010, etc.
+  // Gross income payment subject to withholding (peso)
+  incomePaymentPHP Float
+  // Amount withheld (= incomePayment × withholding rate)
+  taxWithheldPHP  Float
+  // 2307 certificate number / reference from the payor (optional)
+  certificateRef  String?
+  // Date the taxpayer received the 2307
+  receivedAt      DateTime?
+  // Link to the underlying client (optional — payor name is canonical)
+  clientId        String?
+  // Optional vault link if the scanned 2307 is filed
+  vaultDocumentId String?
+  notes           String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([periodFrom])
+  @@index([periodTo])
+  @@index([payorTin])
+}
+
+// Persisted advisor outputs — wizard runs, year-end letters, audit binders.
+model AdvisorArtifact {
+  id              String    @id @default(cuid())
+  kind            String    // WIZARD_RUN, YEAR_END_LETTER, AUDIT_BINDER, CHECK_RESULT
+  title           String
+  payload         String    // JSON-encoded
+  filePath        String?
+  createdAt       DateTime  @default(now())
+
+  @@index([kind])
+  @@index([createdAt])
+}

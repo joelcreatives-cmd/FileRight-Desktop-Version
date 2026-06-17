@@ -1,0 +1,91 @@
+# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+
+# dependencies
+/node_modules
+/.pnp
+.pnp.*
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/versions
+
+# testing
+/coverage
+
+# next.js
+/.next/
+/out/
+
+# production
+/build
+
+# misc
+.DS_Store
+*.pem
+
+# debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# env files (can opt-in for committing if needed)
+.env*
+
+# vercel
+.vercel
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts
+
+/app/generated/prisma
+
+# Local SQLite databases — contain real taxpayer data, never commit
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+
+# Local logs
+*.log
+dev.log
+
+# Vault attachments (user-uploaded PDFs/images of receipts, invoices, etc.)
+/data/vault/
+/data/imports/
+
+# Synced BIR rules cache (public rule data fetched/imported via Settings).
+# Re-fetchable, machine-local — never committed.
+/data/rules/
+
+# JSON backups from Settings → Download backup. The download normally lands
+# in the browser's Downloads folder, but if one is ever moved into the repo
+# folder for safekeeping, these rules keep it out of git.
+*-backup-*.json
+bir-tax-backup-*.json
+fileright-backup-*.json
+
+# Tesseract OCR language data (large binary, fetched separately)
+eng.traineddata
+
+# Editor / OS noise
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Bundled launcher script users may regenerate locally
+Open BIR Tax App.bat
+
+# --- Desktop (Electron) build artifacts ---
+# Packaged installers / unpacked app
+/dist/
+# Isolated dev data dir created by `npm run desktop:dev`
+/.dev-data/
+# Generated at build time from prisma/schema.prisma
+/build-resources/template.db
+/build-resources/schema.sql
+# Bundled offline OCR model — re-downloaded by the build if missing
+/build-resources/tesseract/
